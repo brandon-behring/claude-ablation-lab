@@ -4,9 +4,9 @@
 [![Python 3.13+](https://img.shields.io/badge/python-3.13+-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-A personal **model × thinking-effort × config** ablation/regression harness for **Claude Code**, run headless against *your own* use cases.
+A headless ablation and regression harness for comparing **Claude Code** models, thinking-effort settings, and repository configurations on user-defined tasks.
 
-The mission is **capability-worth on real work**: measure — on *your* tasks, inside *your* infrastructure — which model × thinking-effort config is worth it for which task across **quality, latency, efficiency (token/context burn), and context hygiene**, where the expensive reflex (opus/max) overpays, and where a cheaper config is provably safe. API-equivalent USD is kept only as *one comparability axis* — on a flat subscription dollars are not the constraint that binds (see the cost note below). The goal is not to reproduce Anthropic's published base numbers. The same machinery also proves whether a change to your `CLAUDE.md` / skills / MCP / prompts **actually helps** ("is the difference real?") — that infra A/B capability exists to keep the measurement honest (hermetic cells, designed controls, exact verdicts). Inspired by the Anthropic talk *"Picking the right model"* (build a small private eval; optimize per-*successful-outcome*; read your transcripts; separate infra failures from model failures); mission reframed by the [2026-07-11 big-picture audit](docs/audits/2026-07-11_big-picture-mission-and-roadmap.md), which also found the current evidence is **scoped to single-turn checkable tasks** — the agentic regime where the model/effort edge is expected is the lab's next build.
+It records task quality, latency, token/context usage, and run metadata; supports paired comparisons with bootstrap confidence intervals; and is currently scoped to single-turn, automatically checkable tasks — multi-step agent evaluation is planned. Inspired by the Anthropic talk *"Picking the right model"*; mission and scope per the [2026-07-11 big-picture audit](docs/audits/2026-07-11_big-picture-mission-and-roadmap.md).
 
 ## How it works
 
