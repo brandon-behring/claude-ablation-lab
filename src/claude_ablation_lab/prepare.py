@@ -22,7 +22,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
-from claude_ablation_lab.runner import HERMETIC_DISALLOWED_TOOLS
+from claude_ablation_lab.runner import DEFAULT_TIMEOUT_S, DEFAULT_TOOLS
 from claude_ablation_lab.task import Task
 
 __all__ = [
@@ -59,11 +59,12 @@ class Prepared:
     json_schema: dict[str, Any] | None = None
     artifact: str | None = None
     permission_mode: str | None = None
-    #: Per-cell ``--disallowedTools`` override. ``None`` → the runner's own default
-    #: (the hermetic tool-minimal set). Not itself hashed into ``spec_sha`` — it's a
-    #: pure function of ``Task.tools`` (+ the catalog), and ``Task.tools`` is what's
-    #: hashed instead, as the actual declared source of intent.
-    disallowed_tools: tuple[str, ...] | None = None
+    #: The cell's available tools. ``None`` → the runner's own default. Not itself hashed
+    #: into ``spec_sha`` — it's a pure function of ``Task.tools``, which is what's hashed
+    #: instead, as the actual declared source of intent.
+    tools: tuple[str, ...] | None = None
+    #: The task's wall-clock cap. Like ``permission_mode``, not part of its identity.
+    timeout_s: float = DEFAULT_TIMEOUT_S
     spec_sha: str = ""
 
 
@@ -108,23 +109,25 @@ def _prepare_classification(task: Task) -> Prepared:
     )
 
 
+def _with_declared(task: Task) -> tuple[str, ...]:
+    """The default tools plus the ones ``task`` declares, without repeats."""
+    return tuple(dict.fromkeys((*DEFAULT_TOOLS, *task.tools)))
+
+
 def _prepare_validator(task: Task) -> Prepared:
     """T2: static ``/research-plan`` prompt; grade the captured ``research_plan.md``.
 
-    Agentic tasks need real tools, so this is the one preparer that relaxes the
-    hermetic default: ``disallowed_tools`` = the base catalog *minus* whatever the
-    task declares via ``tools:`` (e.g. Bash/Read/Write/Edit for a file-writing skill).
-    A task declaring no ``tools`` gets the unmodified hermetic default back — agentic
-    but tool-minimal, which the CLI warns about (see ``cli/main.py``).
+    Agentic tasks need real tools, so the cell gets the default *plus* whatever the task
+    declares via ``tools:`` (e.g. Bash/Read/Write/Edit for a file-writing skill). A task
+    declaring none keeps the default — agentic but tool-minimal, which the CLI warns
+    about (see ``cli/main.py``).
     """
-    needed = set(task.tools)
-    effective = tuple(t for t in HERMETIC_DISALLOWED_TOOLS if t not in needed)
     return Prepared(
         prompt=task.prompt,
         gold=task.gold,
         artifact=str(task.params.get("artifact", DEFAULT_ARTIFACT)),
         permission_mode=str(task.params.get("permission_mode", DEFAULT_AGENT_PERMISSION_MODE)),
-        disallowed_tools=effective,
+        tools=_with_declared(task),
     )
 
 
@@ -173,14 +176,12 @@ def _prepare_books_validate(task: Task) -> Prepared:
     root = Path(os.path.expanduser(str(task.params.get("fixture_root", DEFAULT_FIXTURE_ROOT))))
     gold = {"fixture_root": str(root), "fixture_sha": _books_fixture_sha(root)}
     if task.mode == "agent":
-        needed = set(task.tools)
-        effective = tuple(t for t in HERMETIC_DISALLOWED_TOOLS if t not in needed)
         return Prepared(
             prompt=_books_agent_prompt(),
             gold=gold,
             artifact=str(task.params.get("artifact", "chapter.mdx")),
             permission_mode=str(task.params.get("permission_mode", DEFAULT_AGENT_PERMISSION_MODE)),
-            disallowed_tools=effective,
+            tools=_with_declared(task),
         )
     return Prepared(prompt=_books_single_prompt(root), gold=gold)
 
@@ -237,4 +238,8 @@ def prepare_task(task: Task) -> Prepared:
             f"no preparer for grader {task.grader!r} (known: {', '.join(_PREPARERS)})"
         ) from None
     prep = preparer(task)
-    return replace(prep, spec_sha=spec_sha(prep.prompt, prep.json_schema, prep.gold, task.tools))
+    return replace(
+        prep,
+        spec_sha=spec_sha(prep.prompt, prep.json_schema, prep.gold, task.tools),
+        timeout_s=task.timeout_s,
+    )

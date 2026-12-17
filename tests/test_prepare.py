@@ -8,9 +8,10 @@ import pytest
 from claude_ablation_lab.prepare import (
     DEFAULT_AGENT_PERMISSION_MODE,
     DEFAULT_ARTIFACT,
+    Prepared,
     prepare_task,
 )
-from claude_ablation_lab.runner import HERMETIC_DISALLOWED_TOOLS
+from claude_ablation_lab.runner import DEFAULT_TOOLS
 from claude_ablation_lab.task import Task
 
 
@@ -88,7 +89,7 @@ def test_env_holdout_path_beats_task_pinned_parquet(tmp_path, monkeypatch) -> No
 
 
 @pytest.mark.unit
-def test_prepare_validator_relaxes_declared_tools_from_hermetic_default() -> None:
+def test_prepare_validator_adds_declared_tools_to_the_default() -> None:
     task = Task(
         id="t2",
         domain="r",
@@ -98,11 +99,7 @@ def test_prepare_validator_relaxes_declared_tools_from_hermetic_default() -> Non
         tools=("Read", "Write", "Bash"),
     )
     prep = prepare_task(task)
-    assert prep.disallowed_tools is not None
-    assert set(prep.disallowed_tools) == set(HERMETIC_DISALLOWED_TOOLS) - {"Read", "Write", "Bash"}
-    for allowed in ("Read", "Write", "Bash"):
-        assert allowed not in prep.disallowed_tools
-    assert "Skill" not in prep.disallowed_tools  # already excluded from the base catalog
+    assert prep.tools == ("Skill", "Read", "Write", "Bash")
     # Tool policy DOES change the cell's gradeable identity (D6 review finding):
     # unlike permission_mode, it changes what the cell can even do, so a resume
     # against an old ledger row from before a tools: change must not silently
@@ -114,20 +111,32 @@ def test_prepare_validator_relaxes_declared_tools_from_hermetic_default() -> Non
 
 
 @pytest.mark.unit
-def test_prepare_validator_with_no_declared_tools_keeps_full_hermetic_default() -> None:
+def test_prepare_validator_with_no_declared_tools_keeps_the_default() -> None:
     task = Task(id="t2", domain="r", grader="validator", mode="agent", prompt="/research-plan x")
     prep = prepare_task(task)
-    assert prep.disallowed_tools == HERMETIC_DISALLOWED_TOOLS
+    assert prep.tools == DEFAULT_TOOLS
 
 
 @pytest.mark.unit
-def test_prepare_anchor_and_classification_leave_disallowed_tools_unset() -> None:
-    # Only the agentic (validator) preparer relaxes the hermetic default — a
+def test_prepare_anchor_and_classification_leave_tools_unset() -> None:
+    # Only the agentic (validator) preparer widens the default — a
     # single-turn task has no business touching the tool boundary.
     anchor = prepare_task(
         Task(id="t3", domain="e", grader="anchor", mode="single", prompt="x", gold={})
     )
-    assert anchor.disallowed_tools is None
+    assert anchor.tools is None
+
+
+@pytest.mark.unit
+def test_prepare_carries_the_tasks_timeout_without_changing_its_identity() -> None:
+    # The cap is execution friction, like permission_mode: raising it must not orphan rows.
+    def prep(timeout_s: float) -> Prepared:
+        return prepare_task(
+            Task(id="t3", domain="e", grader="anchor", mode="single", timeout_s=timeout_s)
+        )
+
+    assert prep(300.0).timeout_s == 300.0
+    assert prep(300.0).spec_sha == prep(600.0).spec_sha
 
 
 @pytest.mark.unit
@@ -174,7 +183,7 @@ def test_prepare_books_single_embeds_fixture_and_sets_gold() -> None:
     prep = prepare_task(_books_task("single", str(DEFAULT_FIXTURE_ROOT)))
     assert "Resampling Methods" in prep.prompt  # the chapter is inline
     assert "Editorial conventions" in prep.prompt  # the rules are inline
-    assert prep.artifact is None and prep.disallowed_tools is None  # single-turn, hermetic
+    assert prep.artifact is None and prep.tools is None  # single-turn, hermetic
     assert set(prep.gold) == {"fixture_root", "fixture_sha"}
 
 
@@ -185,7 +194,7 @@ def test_prepare_books_agent_sets_artifact_tools_and_permission() -> None:
     prep = prepare_task(_books_task("agent", str(DEFAULT_FIXTURE_ROOT)))
     assert prep.artifact == "chapter.mdx"
     assert prep.permission_mode == DEFAULT_AGENT_PERMISSION_MODE
-    assert prep.disallowed_tools is not None and "Bash" not in prep.disallowed_tools
+    assert prep.tools is not None and "Bash" in prep.tools
     assert (
         "Resampling Methods" not in prep.prompt
     )  # the chapter lives in the worktree, not the prompt

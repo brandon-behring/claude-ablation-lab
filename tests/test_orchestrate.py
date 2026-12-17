@@ -792,3 +792,22 @@ def test_run_sweep_no_drift_warning_for_normal_or_empty_usage(tmp_path, caplog) 
         **_sweep_kwargs(tmp_path / "second"),
     )
     assert not any("no recognized token keys" in r.message for r in caplog.records)
+
+
+@pytest.mark.unit
+def test_sweep_hands_each_task_its_own_timeout_and_tools(tmp_path: Path) -> None:
+    # Issue #29: every task's timeout_s was parsed, then dropped before the runner.
+    seen: list[dict[str, Any]] = []
+
+    class RecordingRunner(FakeRunner):
+        def run(self, prompt: str, **kw: Any) -> RunResult:
+            seen.append(kw)
+            return super().run(prompt, **kw)
+
+    run_sweep(
+        [replace(_anchor_task(), timeout_s=300.0)],
+        Grid(("haiku",), ("low",), ("none",), 1),
+        runner=RecordingRunner(lambda **kw: _ok(run_id="r")),
+        **_sweep_kwargs(tmp_path),
+    )
+    assert [(kw["timeout_s"], kw["tools"]) for kw in seen] == [(300.0, None)]

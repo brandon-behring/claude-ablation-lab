@@ -138,6 +138,10 @@ and the Grep/Glob discrepancy needs an explanation first.
 
 ### D6.3 — a native allow-list flag, not evaluated (blind-review suggestion, 2026-07-02)
 
+**Done 2026-12-17** (`runner.DEFAULT_TOOLS`), after live checks on v2.1.351: `--tools ""` gives no
+tools; `--json-schema` still adds `StructuredOutput` by itself; an unknown name is dropped without
+an error, so the runner checks what each cell reports. The original note follows.
+
 **Not the same flag PR #11's review already checked and refuted.** That review's "replace the
 deny-list with an allow-list flag" finding was about `--allowedTools` — confirmed there to be an
 *auto-approve* list (skips the permission prompt for named tools; doesn't restrict what's
