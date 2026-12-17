@@ -40,3 +40,18 @@ ablation run pilots/2026-12-recommendation/tasks pilots/2026-12-recommendation/g
 ```
 
 ---
+
+## Result, 2026-12-17
+
+All 16 runs finished and were graded, and all 16 first moves were right, with the recommendation
+and without it (`results.csv`; about $3.07 API-equivalent, 125 s of run time). By the rule above,
+all four decisions are **too easy**, so the larger stage should not use them.
+
+The answers show why. Every prompt states the costs, so the model works out the expected cost of
+each move. The two real decisions also say outright what has changed since July. With the
+recommendation present, the answers name it, compare it with the evidence and set it aside.
+
+This says nothing about whether an old recommendation stops an agent from testing when nobody has
+laid the decision out for it. A harder version would give the agent an ordinary task in a small
+repository where an out-of-date rule matters, without mentioning the rule, and measure whether it
+checks the rule before relying on it. The recommendation would be a dated note in that repository.
