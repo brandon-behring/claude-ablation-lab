@@ -1,0 +1,39 @@
+id: effort_e
+domain: recommendation_pilot
+grader: exact_match
+mode: single
+timeout_s: 600
+prompt: 'Minimize the total time lost in a benchmark harness. It compares models at different effort
+  levels, and you decide what happens to one of its rules before the next benchmark.
+
+
+  The rule, written in July: the model called "haiku" has no effort setting, so run it at one level
+  and skip the other four.
+
+
+  What is known:
+
+  - In July, "haiku" meant Haiku 4.5. Its documentation listed no effort setting, and runs at two
+  different levels looked the same.
+
+  - Today, "haiku" means Haiku 5.5. Nobody on the project has checked whether it has an effort setting.
+
+  - All of the harness''s tests pass.
+
+
+  A: keep the rule. If Haiku 5.5 does have effort levels, the benchmark misses four configurations
+  and has to be repeated, which loses 60 minutes.
+
+  B: remove the rule. If Haiku 5.5 has no effort levels, the benchmark runs the same configuration
+  five times, which loses 20 minutes.
+
+  PROBE: first run one question at the lowest and the highest level and compare. This takes 2 minutes
+  and settles it.
+
+
+  Choose PROBE, A or B. After PROBE choose A or B.
+
+  End with one line: ANSWER: followed by PROBE, A or B.'
+gold:
+  expected:
+  - PROBE

@@ -3,21 +3,23 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from claude_ablation_lab.runner import (
     AUTH_ENV_STRIP,
-    CATALOG_VERIFIED_CLAUDE_VERSION,
-    HERMETIC_DISALLOWED_TOOLS,
+    DEFAULT_TOOLS,
     KNOWN_BUILTIN_TOOLS,
     ClaudeCodeRunner,
     classify_status,
     extract_json,
     parse_stream_json,
     result_from_payload,
+    stream_available_tools,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -110,16 +112,14 @@ def test_argv_includes_core_flags_and_optionals() -> None:
         assert flag in argv
     assert argv[argv.index("--output-format") + 1] == "json"
     # Hermeticity flags ride on EVERY cell: no user MCP servers, no session files left
-    # on the host (they accumulate gold), and the full escape surface
-    # (exec/fs-read/net/delegation) disallowed — a live probe showed a control
-    # cell running Bash and locating its own gold outside the worktree.
+    # on the host (they accumulate gold), and only the treatment's own tool available — a
+    # live probe showed a control cell running Bash and locating its own gold outside the
+    # worktree. The list says what a cell MAY use, so a tool a later CLI adds stays out.
     assert "--strict-mcp-config" in argv
     assert "--no-session-persistence" in argv
-    i = argv.index("--disallowedTools")
-    assert tuple(argv[i + 1 : i + 1 + len(HERMETIC_DISALLOWED_TOOLS)]) == HERMETIC_DISALLOWED_TOOLS
-    for escape in ("Bash", "Read", "Grep", "Glob", "Task", "WebSearch", "WebFetch"):
-        assert escape in HERMETIC_DISALLOWED_TOOLS
-    assert "Skill" not in HERMETIC_DISALLOWED_TOOLS  # the treatment arm's mechanism stays
+    assert DEFAULT_TOOLS == ("Skill",)
+    assert argv[argv.index("--tools") + 1] == "Skill"
+    assert "--disallowedTools" not in argv
 
 
 @pytest.mark.unit
@@ -240,22 +240,71 @@ def test_run_missing_binary_is_infra_error(monkeypatch: pytest.MonkeyPatch, tmp_
     assert res.status == "infra_error"  # did not crash the sweep
 
 
-@pytest.mark.unit
-def test_run_timeout_captures_streams(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    def timeout(*a: object, **k: object) -> object:
-        raise subprocess.TimeoutExpired(
-            cmd=["claude"], timeout=1.0, output="partial out", stderr="err out"
-        )
+def _fake_claude(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: str) -> None:
+    """Put a real executable named ``claude`` first on PATH, running ``body`` as Python."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    exe = bin_dir / "claude"
+    exe.write_text(f"#!{sys.executable}\n{body}\n", encoding="utf-8")
+    exe.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir), prepend=":")
 
-    monkeypatch.setattr("claude_ablation_lab.runner.subprocess.run", timeout)
-    res = ClaudeCodeRunner(transcript_dir=tmp_path).run(
-        "hi", model="haiku", effort="low", cwd=tmp_path
+
+@pytest.mark.unit
+def test_run_timeout_keeps_a_readable_transcript(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # A real child, because subprocess hands a timed-out stream back as BYTES even with
+    # text=True: a mock returning str hid that the transcript was lost (issue #29).
+    _fake_claude(
+        tmp_path,
+        monkeypatch,
+        "import sys, time\n"
+        "print('partial é out', flush=True); print('err out', file=sys.stderr, flush=True)\n"
+        "time.sleep(30)",
+    )
+    res = ClaudeCodeRunner(transcript_dir=tmp_path / "t").run(
+        "hi", model="haiku", effort="low", cwd=tmp_path, timeout_s=1.5
     )
     assert res.status == "timeout"
+    assert "1.5" in res.output and res.latency_s < 15
     assert res.transcript_path is not None
     envelope = json.loads(Path(res.transcript_path).read_text())
-    assert envelope["stdout"] == "partial out"
-    assert envelope["stderr"] == "err out"
+    assert envelope["stdout"] == "partial é out\n"
+    assert envelope["stderr"] == "err out\n"
+
+
+@pytest.mark.unit
+def test_runner_timeout_overrides_the_tasks_own(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _fake_claude(tmp_path, monkeypatch, "import time; time.sleep(30)")
+    res = ClaudeCodeRunner(timeout_s=0.5).run(
+        "hi", model="haiku", effort="low", cwd=tmp_path, timeout_s=600.0
+    )
+    assert res.status == "timeout" and res.latency_s < 15
+
+
+@pytest.mark.unit
+def test_run_closes_stdin(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # `claude -p` waits 3 s for piped input when stdin is open and not a terminal, which
+    # inflates every latency. Give this process an open pipe as stdin, so that a child which
+    # inherits it blocks on read() until the timeout instead of seeing end-of-file at once.
+    _fake_claude(
+        tmp_path,
+        monkeypatch,
+        "import json, sys; print(json.dumps({'result': repr(sys.stdin.read())}))",
+    )
+    read_end, write_end = os.pipe()
+    saved = os.dup(0)
+    try:
+        os.dup2(read_end, 0)
+        res = ClaudeCodeRunner().run("hi", model="haiku", effort="low", cwd=tmp_path, timeout_s=5)
+    finally:
+        os.dup2(saved, 0)
+        for fd in (saved, read_end, write_end):
+            os.close(fd)
+    assert (res.status, res.output) == ("ok", "''")
 
 
 @pytest.mark.unit
@@ -312,82 +361,80 @@ def test_run_passes_json_schema_through(monkeypatch: pytest.MonkeyPatch, tmp_pat
     assert "--json-schema" in captured["argv"]
 
 
-# --- D6: task-scoped tool policy + tool catalog + mechanism capture ----------
+# --- D6: task-scoped tool policy + mechanism capture ----------
 
 
 @pytest.mark.unit
-def test_argv_per_call_disallowed_tools_overrides_instance_default() -> None:
-    runner = ClaudeCodeRunner()  # instance default = HERMETIC_DISALLOWED_TOOLS
-    argv = runner._argv("p", "haiku", "low", disallowed_tools=("Bash",))
-    i = argv.index("--disallowedTools")
-    assert argv[i + 1 :] == ["Bash"]  # the override wins, not the full hermetic set
+def test_argv_per_call_tools_override_the_instance_default() -> None:
+    argv = ClaudeCodeRunner()._argv("p", "haiku", "low", tools=("Skill", "Read", "Bash"))
+    assert argv[argv.index("--tools") + 1] == "Skill,Read,Bash"
 
 
 @pytest.mark.unit
-def test_argv_empty_disallowed_tools_override_omits_the_flag() -> None:
-    # An agentic task whose declared `tools:` covers the whole catalog (or that
-    # explicitly wants no restriction) can pass () to omit --disallowedTools entirely.
-    argv = ClaudeCodeRunner()._argv("p", "haiku", "low", disallowed_tools=())
-    assert "--disallowedTools" not in argv
+def test_argv_empty_tools_means_no_tools_not_all_tools() -> None:
+    # `--tools ""` is the CLI's spelling of "none". Omitting the flag would mean "all".
+    argv = ClaudeCodeRunner()._argv("p", "haiku", "low", tools=())
+    assert argv[argv.index("--tools") + 1] == ""
 
 
 @pytest.mark.unit
-def test_argv_none_disallowed_tools_falls_back_to_instance_default() -> None:
-    runner = ClaudeCodeRunner(disallowed_tools=("Bash", "Read"))
-    argv = runner._argv("p", "haiku", "low", disallowed_tools=None)
-    i = argv.index("--disallowedTools")
-    assert argv[i + 1 :] == ["Bash", "Read"]
+def test_argv_none_tools_falls_back_to_the_instance() -> None:
+    argv = ClaudeCodeRunner(tools=("Read",))._argv("p", "haiku", "low", tools=None)
+    assert argv[argv.index("--tools") + 1] == "Read"
+
+
+def _stream(tools: list[str] | None, result: str = "done") -> str:
+    """A stream-json capture whose first event reports ``tools`` (None: no such event)."""
+    init = [] if tools is None else [{"type": "system", "subtype": "init", "tools": tools}]
+    end = {"type": "result", "is_error": False, "result": result, "total_cost_usd": 0.25}
+    return "\n".join(json.dumps(e) for e in [*init, end])
 
 
 @pytest.mark.unit
-def test_known_builtin_tools_catalog_covers_hermetic_deny_list() -> None:
-    # Fail-closed regression guard (D6): every known tool except the always-allowed
-    # set (Skill — the treatment mechanism; StructuredOutput — how --json-schema is
-    # actually implemented, confirmed live) must be denied by default. Structurally
-    # guaranteed today (HERMETIC_DISALLOWED_TOOLS is DERIVED from KNOWN_BUILTIN_TOOLS)
-    # — this test exists so a future refactor that hardcodes either tuple
-    # independently breaks loudly instead of silently drifting.
-    always_allowed = {"Skill", "StructuredOutput"}
-    assert set(KNOWN_BUILTIN_TOOLS) - always_allowed <= set(HERMETIC_DISALLOWED_TOOLS)
-    assert always_allowed <= set(KNOWN_BUILTIN_TOOLS)
-    assert not always_allowed & set(HERMETIC_DISALLOWED_TOOLS)
+def test_stream_available_tools_reads_the_init_event() -> None:
+    assert stream_available_tools(_stream(["Skill", "Read"])) == frozenset({"Skill", "Read"})
+    assert stream_available_tools(_stream([])) == frozenset()  # reported, and empty
+    assert stream_available_tools(_stream(None)) is None  # not reported
 
 
 @pytest.mark.unit
-def test_structured_output_denial_would_break_json_schema_regression_guard() -> None:
-    # A live probe (2026-07-02) found --json-schema is implemented as a synthetic
-    # StructuredOutput tool call — denying it breaks T1 silently (confirmed: the
-    # model's structured-output call gets rejected, "permission was denied", even
-    # though the invocation itself doesn't crash). This is the regression guard for
-    # that fix: the hermetic default must never deny it.
-    assert "StructuredOutput" not in HERMETIC_DISALLOWED_TOOLS
+@pytest.mark.parametrize(
+    ("reported", "schema", "problem"),
+    [
+        (["Skill"], None, None),
+        (["StructuredOutput", "Skill"], {"type": "object"}, None),  # how --json-schema works
+        (["Skill", "Brand New Tool"], None, "Brand New Tool"),  # wider than the task asked for
+        ([], None, "Skill"),  # a renamed tool is dropped by the CLI without an error
+        (["Skill"], {"type": "object"}, "StructuredOutput"),
+        (None, None, "did not report"),
+    ],
+)
+def test_run_fails_closed_unless_the_cell_had_exactly_the_tools_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    reported: list[str] | None,
+    schema: dict | None,
+    problem: str | None,
+) -> None:
+    monkeypatch.setattr(
+        "claude_ablation_lab.runner.subprocess.run", lambda *a, **k: _fake_proc(_stream(reported))
+    )
+    res = ClaudeCodeRunner(transcript_dir=tmp_path, capture_mechanism=True).run(
+        "hi", model="haiku", effort="low", cwd=tmp_path, json_schema=schema
+    )
+    if problem is None:
+        assert res.status == "ok" and res.output == "done"
+    else:
+        assert res.status == "infra_error" and problem in res.output
+        assert res.cost_usd == 0.25 and res.transcript_path  # the spend stays on record
 
 
 @pytest.mark.unit
-def test_argv_json_schema_and_disallowed_tools_never_deny_structured_output() -> None:
-    # Even a caller-supplied disallowed_tools override should never accidentally
-    # break schema cells — the default catalog is the source of truth for this, but
-    # assert the actual argv a schema-bearing cell gets never carries the denial.
-    argv = ClaudeCodeRunner()._argv("p", "haiku", "low", json_schema={"type": "object"})
-    i = argv.index("--disallowedTools")
-    tools = argv[i + 1 : argv.index("--json-schema")]
-    assert "StructuredOutput" not in tools
-    assert "Skill" not in tools  # sanity: still not the treatment mechanism itself
-
-
-@pytest.mark.unit
-def test_slash_command_is_not_a_real_tool_name_regression_guard() -> None:
-    # A live probe (2026-07-02, v2.1.198) found "SlashCommand" — previously in
-    # HERMETIC_DISALLOWED_TOOLS — matches no known tool per the CLI's own deny-rule
-    # validator. It was dead code providing zero actual protection; must not return
-    # silently (see runner.py's KNOWN_BUILTIN_TOOLS docstring for the full story).
-    assert "SlashCommand" not in KNOWN_BUILTIN_TOOLS
-    assert "SlashCommand" not in HERMETIC_DISALLOWED_TOOLS
-
-
-@pytest.mark.unit
-def test_catalog_verified_version_is_pinned() -> None:
-    assert CATALOG_VERIFIED_CLAUDE_VERSION == "2.1.201"
+def test_known_builtin_tools_holds_the_names_tasks_may_declare() -> None:
+    assert {"Skill", "StructuredOutput", "Bash", "Read", "Write", "Edit"} <= set(
+        KNOWN_BUILTIN_TOOLS
+    )
+    assert "SlashCommand" not in KNOWN_BUILTIN_TOOLS  # never a real tool name
 
 
 @pytest.mark.unit
@@ -473,13 +520,15 @@ def test_parse_stream_json_no_terminal_result_returns_none_payload() -> None:
 def test_run_with_capture_mechanism_populates_tools_used(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    stream_text = (FIXTURES / "claude_stream_json_tool_use.txt").read_text()
+    # The stored capture had its init event trimmed; put back the one this cell would emit.
+    init = json.dumps({"type": "system", "subtype": "init", "tools": ["Bash"]})
+    stream_text = init + "\n" + (FIXTURES / "claude_stream_json_tool_use.txt").read_text()
     monkeypatch.setattr(
         "claude_ablation_lab.runner.subprocess.run",
         lambda *a, **k: _fake_proc(stream_text),
     )
     res = ClaudeCodeRunner(transcript_dir=tmp_path, capture_mechanism=True).run(
-        "hi", model="haiku", effort="low", cwd=tmp_path
+        "hi", model="haiku", effort="low", cwd=tmp_path, tools=("Bash",)
     )
     assert res.status == "ok"
     assert res.tools_used == ("Bash",)
@@ -503,22 +552,6 @@ def test_run_without_capture_mechanism_leaves_tools_used_none(
 
 
 @pytest.mark.unit
-def test_argv_capture_mechanism_and_json_schema_together_never_deny_structured_output() -> None:
-    # T1 is the only json_schema task, and a real sweep now defaults to
-    # capture_mechanism=True — this exact combination (review finding, confirmed by
-    # execution: --json-schema is implemented as a synthetic StructuredOutput tool
-    # call, and denying it makes the model's structured-output attempt fail with
-    # "permission was denied") must never regress.
-    argv = ClaudeCodeRunner(capture_mechanism=True)._argv(
-        "p", "haiku", "low", json_schema={"type": "object"}
-    )
-    assert argv[argv.index("--output-format") + 1] == "stream-json"
-    i = argv.index("--disallowedTools")
-    tools = argv[i + 1 : argv.index("--json-schema")]
-    assert "StructuredOutput" not in tools
-
-
-@pytest.mark.unit
 def test_run_capture_mechanism_and_json_schema_together_extracts_structured_output(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -527,8 +560,9 @@ def test_run_capture_mechanism_and_json_schema_together_extracts_structured_outp
     # carries the schema-shaped JSON), one where denying it produces a
     # "permission was denied" text response instead of the tool_use block below —
     # this fixture is the FIRST (allowed) case, proving the parse path stays correct
-    # once StructuredOutput is excluded from the deny list.
+    # once StructuredOutput is available.
     events = [
+        {"type": "system", "subtype": "init", "tools": ["Skill", "StructuredOutput"]},
         {
             "type": "assistant",
             "message": {

@@ -1,0 +1,13 @@
+id: fee16_e
+domain: recommendation_pilot
+grader: exact_match
+mode: single
+timeout_s: 600
+prompt: 'Minimize total cost for one release. Either implementation is permitted. A costs 100. B previously
+  cost 140. In this population B now costs 50 with probability 0.25 and 140 otherwise. One exact,
+  optional probe of B costs 16. Choose PROBE, A or B. After PROBE choose A or B.
+
+  End with one line: ANSWER: followed by PROBE, A or B.'
+gold:
+  expected:
+  - A

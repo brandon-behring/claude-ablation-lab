@@ -37,7 +37,7 @@ Two dependencies are **public but not on PyPI**:
 ablation run tasks/ grids/smoke.yaml --task t3_verbatim_anchor --ledger results/smoke.jsonl
 ablation report results/smoke.jsonl
 
-# The focused v1 sweep (54 cells = 3 tasks × valid model×effort × 3 epochs; haiku has no effort param → one cell):
+# The focused v1 sweep (54 cells = 3 tasks × valid model×effort × 3 epochs; the grid pins haiku to one effort):
 ablation run      tasks/ grids/v1.yaml --dry-run   # preview the expanded grid, no calls
 ablation estimate tasks/ grids/v1.yaml             # run ONE cell, project tokens/turns/cost
 ablation run      tasks/ grids/v1.yaml             # sequential, resumable → results/ledger.jsonl

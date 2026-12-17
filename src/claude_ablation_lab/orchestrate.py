@@ -174,7 +174,8 @@ def run_with_backoff(
             cwd=cwd,
             json_schema=prepared.json_schema,
             permission_mode=prepared.permission_mode,
-            disallowed_tools=prepared.disallowed_tools,
+            tools=prepared.tools,
+            timeout_s=prepared.timeout_s,
         )
         if run_result.status != "rate_limited":
             return run_result
@@ -299,7 +300,7 @@ def _usage_token(usage: dict[str, object] | None, key: str) -> int | None:
     crashed on (round-3 adversarial review).
     """
     value = (usage or {}).get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     if isinstance(value, float) and (not math.isfinite(value) or value != int(value)):
         return None

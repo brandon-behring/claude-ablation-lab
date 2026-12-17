@@ -8,7 +8,7 @@ of a fixed **provider capability matrix**. A *cell* is one concrete point
 Expansion is pure (only reads YAML): it drops three kinds of invalid combination,
 logging each so a silently-missing cell never masquerades as a covered one:
 
-1. **effort inert for a model** (provider capability, ``_EFFORT_CAPABILITY``) — a model
+1. **effort inert for a model** (provider capability, ``_EFFORT_INERT``) — a model
    with no effort parameter (e.g. Haiku 4.5) has every effort resolve to one default
    config, so all but a single canonical cell are dropped with a *warning* (the rest
    would be redundant, provider-identical paid cells — a "config" that isn't one).
@@ -46,31 +46,21 @@ logger = logging.getLogger(__name__)
 #: Sentinel variant: run in a neutral cwd with no worktree (infra-agnostic tasks).
 NONE_VARIANT = "none"
 
-#: Provider effort-capability matrix: does the CLI expose an effort/thinking lever for a
-#: model family (matched as a case-insensitive substring of the alias)? A family not
-#: listed is assumed effort-capable. **Haiku 4.5 has no effort parameter** (documented:
-#: absent from every effort-support list; it uses ``budget_tokens``, not adaptive-thinking
-#: effort), so all its effort values resolve to one default config — the grid keeps a
-#: single canonical cell rather than running redundant, provider-identical paid cells (a
-#: "config" that isn't one). Acceptance of an effort value by the CLI is *not* application
-#: of it, so only families documented to have no effort lever belong here.
-_EFFORT_CAPABILITY: dict[str, bool] = {
-    "haiku": False,
-    "sonnet": True,
-    "opus": True,
-    "fable": True,
-}
+#: Models with no effort parameter, as substrings of a model id. Every effort value resolves
+#: to one default config for these, so the grid keeps a single canonical cell rather than
+#: running redundant, provider-identical paid cells (a "config" that isn't one).
+#:
+#: Name versions here, never a family: a bare alias moves to the newest version. ``haiku``
+#: meant Haiku 4.5 until Haiku 5.5, which supports all five levels
+#: (platform.claude.com/docs/en/build-with-claude/effort, read 2026-12-17). Acceptance of an
+#: effort value by the CLI is *not* application of it, so use the documentation.
+_EFFORT_INERT: tuple[str, ...] = ("haiku-4-5",)
 
 
 def model_effort_inert(model: str) -> bool:
     """True iff the provider exposes no effort lever for ``model`` (e.g. Haiku 4.5)."""
-    import re
-
     lowered = model.lower()
-    for family, capable in _EFFORT_CAPABILITY.items():
-        if re.search(rf"\b{re.escape(family)}\b", lowered):
-            return not capable
-    return False
+    return any(name in lowered for name in _EFFORT_INERT)
 
 
 @dataclass(frozen=True, slots=True)
