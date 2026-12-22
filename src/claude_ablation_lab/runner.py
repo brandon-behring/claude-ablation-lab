@@ -563,4 +563,7 @@ class ClaudeCodeRunner:
             problem = _tool_mismatch(stream_available_tools(proc.stdout), expected)
             if problem is not None:  # fail closed, keeping the cost and the transcript
                 return replace(result, status="infra_error", output=problem)
+            extra = sorted(set(tools_used or ()) - expected)
+            if extra:  # a skill's subagent can bring tools of its own
+                logger.warning("cell %s used tools that were not asked for: %s", run_id, extra)
         return result

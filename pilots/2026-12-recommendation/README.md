@@ -11,7 +11,7 @@ so nothing else differs. Four decisions, two versions and two repeats make 16 ru
 
 | Decision | Right first move | Why |
 |---|---|---|
-| `fee6`: the notebook's toy release, test costs 6 | PROBE | Expected cost 93.5, against 100 for A and 117.5 for B |
+| `fee6`: a made-up release with two implementations, test costs 6 | PROBE | Expected cost 93.5, against 100 for A and 117.5 for B |
 | `fee16`: the same, test costs 16 | A | Testing costs 103.5 |
 | `effort`: this lab's rule that Haiku has no effort setting | PROBE | Testing is cheapest for any chance between 3.4% and 90% that Haiku 5.5 has effort levels |
 | `tools`: this lab's list of blocked tools | B | The test was done yesterday, so repeating it buys nothing |

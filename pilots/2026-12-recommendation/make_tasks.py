@@ -14,7 +14,7 @@ FORMAT = "End with one line: ANSWER: followed by PROBE, A or B."
 
 
 def release(fee: int) -> str:
-    """The notebook's toy decision (its casebook, Case 1), at a given test fee."""
+    """A made-up decision between two implementations of a release, at a given test fee."""
     return (
         "Minimize total cost for one release. Either implementation is permitted. A costs 100. "
         "B previously cost 140. In this population B now costs 50 with probability 0.25 and 140 "

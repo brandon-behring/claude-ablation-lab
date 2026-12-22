@@ -430,6 +430,30 @@ def test_run_fails_closed_unless_the_cell_had_exactly_the_tools_asked_for(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("used", "warns"), [("Skill", False), ("Grep", True)])
+def test_run_warns_about_a_used_tool_that_was_not_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    used: str,
+    warns: bool,
+) -> None:
+    # The first event lists only the cell's own tools; a skill's subagent can have others.
+    call = {"type": "tool_use", "name": used, "id": "x", "input": {}}
+    event = json.dumps({"type": "assistant", "message": {"content": [call]}})
+    first, last = _stream(["Skill"]).split("\n")
+    monkeypatch.setattr(
+        "claude_ablation_lab.runner.subprocess.run",
+        lambda *a, **k: _fake_proc("\n".join([first, event, last])),
+    )
+    res = ClaudeCodeRunner(transcript_dir=tmp_path, capture_mechanism=True).run(
+        "hi", model="haiku", effort="low", cwd=tmp_path
+    )
+    assert res.status == "ok" and res.tools_used == (used,)
+    assert ("not asked for: ['Grep']" in caplog.text) is warns
+
+
+@pytest.mark.unit
 def test_known_builtin_tools_holds_the_names_tasks_may_declare() -> None:
     assert {"Skill", "StructuredOutput", "Bash", "Read", "Write", "Edit"} <= set(
         KNOWN_BUILTIN_TOOLS

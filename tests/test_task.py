@@ -69,6 +69,15 @@ def test_tools_loads_from_yaml_list(tmp_path: Path) -> None:
 
 
 @pytest.mark.unit
+def test_tools_rejects_a_single_turn_task(tmp_path: Path) -> None:
+    # The preparer of a single-turn task drops `tools:`, so the list would do nothing.
+    spec = tmp_path / "single.yaml"
+    spec.write_text("id: x\ndomain: y\ngrader: anchor\nmode: single\ntools: [Read]\n")
+    with pytest.raises(ValueError, match="no effect in a single-turn task"):
+        load_task(spec)
+
+
+@pytest.mark.unit
 def test_tools_rejects_a_bare_scalar_instead_of_a_list(tmp_path: Path) -> None:
     # A real footgun: `tools: Bash` parses as the STRING "Bash", and iterating a
     # string yields characters — silently becomes ('B','a','s','h') without this

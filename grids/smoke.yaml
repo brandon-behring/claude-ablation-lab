@@ -1,6 +1,6 @@
-# Tiny smoke grid: haiku + sonnet × {low, high} × 1 epoch in a neutral cwd. Haiku 4.5
-# has no effort parameter (CV2), so the capability matrix collapses it to one canonical
-# cell → 3 cells (haiku/low, sonnet/low, sonnet/high). Pair with a self-contained task to
+# Tiny smoke grid: haiku + sonnet × {low, high} × 1 epoch in a neutral cwd. `haiku` stays
+# at `low`, as when it meant Haiku 4.5, which has no effort parameter (CV2) → 3 cells
+# (haiku/low, sonnet/low, sonnet/high). Pair with a self-contained task to
 # prove the loop end-to-end cheaply, e.g.:
 #   ablation run tasks grids/smoke.yaml --task t3_verbatim_anchor
 models: [haiku, sonnet]

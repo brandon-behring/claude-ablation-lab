@@ -74,12 +74,7 @@ def _run(argv: list[str], *, cwd: Path | None = None, timeout: float = 30.0) -> 
 
 
 def claude_version() -> str | None:
-    """Parse ``claude --version`` (``"2.1.193 (Claude Code)"`` → ``"2.1.193"``).
-
-    Public (not just a :func:`gather_provenance` internal): ``cli/main.py``'s tool-
-    catalog version gate calls this directly — one cheap probe, not the full
-    provenance gather (which also shells out to ``git`` and ``claude mcp list``).
-    """
+    """Parse ``claude --version`` (``"2.1.193 (Claude Code)"`` → ``"2.1.193"``)."""
     out = _run(["claude", "--version"])
     return out.split()[0] if out else None
 

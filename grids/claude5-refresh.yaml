@@ -9,8 +9,8 @@
 #
 # The CLI *accepts* every alias×effort pair (re-probed live 2026-07-06 on CLI 2.1.201,
 # 20/20 minimal cells `ok`), but acceptance ≠ application. Haiku 4.5 has NO effort
-# parameter (CV2), so its efforts are inert duplicates — the provider capability matrix
-# collapses haiku to ONE canonical cell (pinned to `low` below to make it explicit).
+# parameter (CV2), so its efforts were inert duplicates, and `haiku` was limited to `low`
+# below. The alias means Haiku 5.5 now, which has all five levels: add levels to compare them.
 # `medium` is dropped for budget (least informative tier); `max` is kept on fable only —
 # already measured waste at n=5 for sonnet/opus (pressure test).
 #
@@ -18,7 +18,8 @@
 # + haiku × {low} = 11 configs × 3 epochs = 33 cells. NOTE: the committed 39-row release
 # snapshot (results/claude5-refresh-2026-07-06.jsonl) predates this matrix — its 3
 # haiku-effort rows are one config; it stays valid as a dated release history.
-# `ablation estimate` before any run; resumable ledger at results/claude5-refresh.jsonl.
+# `ablation estimate` before any run. Give each model generation a new ledger: the aliases
+# mean other models by then, and a resumed ledger would skip their cells as already done.
 models: [haiku, sonnet, opus, claude-fable-5]
 efforts: [low, high, xhigh, max]
 variants: [none]

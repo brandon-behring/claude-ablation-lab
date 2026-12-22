@@ -9,12 +9,12 @@
 # T4 was DESIGNED for 6 matched (model, effort) configs (haiku/sonnet/opus × low/high) —
 # 6 being the first n where the exact sign-flip test can reach p <= 0.05 (min p = 2/2^n:
 # 0.125 at 4, 0.031 at 6). HONESTY (CV2, 2026-07-11): Haiku 4.5 has NO effort parameter,
-# so haiku/low ≡ haiku/high — one inert config, not two. The capability matrix now
-# collapses it, so this grid yields only 5 distinct configs (below the floor: min p =
+# so haiku/low ≡ haiku/high — one inert config, not two. `haiku` is limited to `low`
+# below, so this grid yields only 5 distinct configs (below the floor: min p =
 # 2/2^5 = 0.0625), and the designed control can NO LONGER print real=yes on reproduction.
 # The committed 54-row ledger (results/showcase.jsonl) predates the matrix and stays valid
-# as history. TODO: add a genuine 6th config (e.g. a `medium` tier for sonnet+opus) and
-# re-run to restore an honest real=yes.
+# as history. TODO: add a genuine 6th config (`haiku` at `high` is one since the alias means
+# Haiku 5.5) and re-run to restore an honest real=yes.
 models: [haiku, sonnet, opus]
 efforts: [low, high]
 variants:

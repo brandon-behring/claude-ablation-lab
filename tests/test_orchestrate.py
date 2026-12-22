@@ -293,6 +293,28 @@ def test_run_sweep_records_ok_row_even_if_output_sidecar_write_fails(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("version", "warns"), [("2.1.193", False), ("2.1.354", True)])
+def test_run_sweep_warns_when_the_ledger_holds_another_cli_version(
+    version: str,
+    warns: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # After a release `opus` can mean another model, and rows are keyed by the alias.
+    grid = Grid(("opus",), ("low",), ("none",), 1)
+    first = FakeRunner(lambda n, **kw: _ok(run_id=f"r{n}"))
+    run_sweep([_anchor_task()], grid, runner=first, **_sweep_kwargs(tmp_path))
+    assert "holds runs of Claude Code" not in caplog.text  # a new ledger says nothing
+
+    later = Provenance(version, "deadbeef", "globl", ("mcp1",))
+    monkeypatch.setattr(orchestrate, "gather_provenance", lambda **_k: later)
+    again = run_sweep([_anchor_task()], grid, runner=first, **_sweep_kwargs(tmp_path))
+    assert again.skipped == 1  # it warns and goes on
+    assert ("holds runs of Claude Code 2.1.193; this is 2.1.354" in caplog.text) is warns
+
+
+@pytest.mark.unit
 def test_run_sweep_is_resumable(tmp_path) -> None:
     grid = Grid(("haiku",), ("low",), ("none",), 1)
     first = FakeRunner(lambda n, **kw: _ok(run_id=f"r{n}"))

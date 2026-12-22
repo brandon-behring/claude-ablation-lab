@@ -175,8 +175,11 @@ matched (model, effort) config pairs) runs under the following rules, fixed in a
 - **Amendment (2026-12-17), for runs after that date:** cells now get a list of the tools they
   *may* use (`--tools`: `Skill`, plus what the task declares) instead of a list of those they
   may not. Claude Code 2.1.351 had two tools the old list did not name. The runner compares
-  the tools each cell reports with the ones asked for and marks any difference `infra_error`,
-  which replaces the pinned CLI version. Each task's own `timeout_s` is now enforced, and
+  the tools each cell reports with the ones asked for and marks any difference `infra_error`.
+  That replaces the pinned CLI version as a check of the tools. The pin also kept one ledger
+  to one CLI version, and an alias such as `opus` can mean another model after an update. A
+  sweep now warns when its ledger holds runs of another version; start a new ledger then, or
+  name the models by their full IDs. Each task's own `timeout_s` is now enforced, and
   latencies no longer include a 3 s wait for input when the sweep is not run from a terminal,
   so **do not compare latencies across this date**.
 
