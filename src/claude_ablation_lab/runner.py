@@ -19,7 +19,7 @@ import os
 import subprocess
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Literal, Protocol, runtime_checkable
 
@@ -32,10 +32,11 @@ __all__ = [
     "result_from_payload",
     "extract_json",
     "parse_stream_json",
+    "stream_available_tools",
     "AUTH_ENV_STRIP",
+    "DEFAULT_TIMEOUT_S",
+    "DEFAULT_TOOLS",
     "KNOWN_BUILTIN_TOOLS",
-    "CATALOG_VERIFIED_CLAUDE_VERSION",
-    "HERMETIC_DISALLOWED_TOOLS",
 ]
 
 logger = logging.getLogger(__name__)
@@ -45,54 +46,11 @@ RunStatus = Literal["ok", "rate_limited", "infra_error", "timeout", "parse_fail"
 # Env vars removed from the subprocess so `claude` uses the subscription login.
 AUTH_ENV_STRIP: tuple[str, ...] = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")
 
-#: The CLI's built-in tool names, as of the version below — there is no ``claude
-#: --list-tools`` (confirmed: ``--help`` documents only name-accepting flags). Sourced
-#: two ways, both dated 2026-07-02 against v2.1.198:
-#:
-#: 1. **Live-confirmed** (42 names): passing a name to ``--disallowedTools`` that the
-#:    CLI doesn't recognize prints ``Permission deny rule "<X>" matches no known
-#:    tool`` to stderr but still runs (exit 0) — so a real probe with ~40 candidates
-#:    cleanly separates real names from typos/renames at zero risk (the invocation
-#:    itself is never broken by an unrecognized name). ``DesignSync`` (1 name) came
-#:    from a live ``--output-format stream-json`` session's ``system/init`` event,
-#:    which reports a ``tools`` array — a second, independent live source (see the
-#:    D6.2 backlog note in ``docs/design/2026-07-01_phase6-deferrals.md`` for why
-#:    that array isn't used as the primary catalog: it disagrees with the probe on a
-#:    few names, e.g. it omits ``Grep``/``Glob``).
-#: 2. **Docs-only, not individually live-tested** (2 names): ``Agent``,
-#:    ``AskUserQuestion`` — confirmed real by Anthropic's tools-reference docs.
-#:
-#: **Important nuance, found via ``StructuredOutput`` (see below): "matches no known
-#: tool" is a validator/linting message, not proof a deny rule is inert.** A follow-up
-#: probe denied ``StructuredOutput`` specifically — same "unknown tool" warning as a
-#: deliberately-fake control name — yet the model's structured-output tool call was
-#: then actually rejected at runtime ("permission was denied"). So an unrecognized
-#: name can still functionally match at call time; "unknown to the validator" only
-#: means it's safe to *include* (never breaks the invocation itself), not that
-#: denying it has no effect. Two consequences:
-#:
-#: - ``StructuredOutput`` is real and load-bearing: ``--json-schema`` (T1's batched
-#:   verdict schema) is implemented as a synthetic ``StructuredOutput`` tool call
-#:   (confirmed live: the transcript shows ``tool_use`` with ``name: "StructuredOutput"``).
-#:   Denying it silently breaks every ``json_schema`` cell. It is excluded from
-#:   ``HERMETIC_DISALLOWED_TOOLS`` below, the same treatment as ``Skill`` — a
-#:   response-shaping mechanism the harness itself requested, not an escape-surface
-#:   tool a cell could use to read/write/exfiltrate.
-#: - ``"SlashCommand"``, previously in this tuple, is a confirmed-fake name — but *not*
-#:   solely on the "unknown tool" evidence above (which, per this nuance, wouldn't be
-#:   dispositive on its own). The real evidence: the published showcase's 54-session
-#:   harvest (`docs/design/2026-07-02_pr11-review.md`) shows all 18 with-skill cells
-#:   invoked ``Skill`` successfully *while `"SlashCommand"` sat in this exact deny
-#:   list* — so whatever it does or doesn't match, it demonstrably never blocked the
-#:   one thing it might have been guarding. It is dead weight, removed. It is *not*
-#:   replaced 1:1: ``--help`` confirms ``--disable-slash-commands`` — the only flag
-#:   governing that surface — also disables **all Skills** ("Skills still resolve via
-#:   /skill-name" per ``--bare``'s own description; a live ``system/init`` event lists
-#:   ``research-plan`` in both ``skills`` and ``slash_commands``, confirming they share
-#:   one resolution path in this CLI version). Using it here would silently zero out
-#:   the with-skill treatment arm. There is currently **no way to block user-level
-#:   ``~/.claude/commands`` injection without also disabling Skill** — recorded as a
-#:   residual gap, not silently dropped (D6.1 in the deferrals doc).
+#: Names a task may declare under ``tools:``. This is a spelling check only: ``--tools``
+#: ignores a name it does not know without an error, so a typo should fail when the task is
+#: loaded. It is not the boundary around a cell. That is :data:`DEFAULT_TOOLS` plus what the
+#: task declares, so a tool missing from this list cannot widen a cell; add one here when a
+#: task needs it. Last compared with the CLI's own names on 2026-07-04, v2.1.201.
 KNOWN_BUILTIN_TOOLS: tuple[str, ...] = (
     "Agent",
     "Artifact",
@@ -125,7 +83,7 @@ KNOWN_BUILTIN_TOOLS: tuple[str, ...] = (
     "SendMessage",
     "SendUserFile",
     "ShareOnboardingGuide",
-    "Skill",  # the one tool a hermetic cell keeps — never in HERMETIC_DISALLOWED_TOOLS
+    "Skill",  # the one tool every cell has (DEFAULT_TOOLS)
     "StructuredOutput",
     "Task",
     "TaskCreate",
@@ -143,42 +101,22 @@ KNOWN_BUILTIN_TOOLS: tuple[str, ...] = (
     "Write",
 )
 
-#: The exact ``claude --version`` this catalog was verified against. ``cli/main.py``
-#: hard-stops a real sweep if the installed CLI has moved past this pin (a version
-#: bump may have added/renamed a tool the catalog doesn't know about — fail closed,
-#: don't silently trust a stale list) unless ``--allow-unverified-tools`` is passed.
+#: The tools every cell has, passed to ``--tools``: only ``Skill``, the treatment under test.
+#: Everything else stays out, because a live probe (2026-07-02) showed a control-arm cell
+#: running Bash and finding its own gold outside the worktree. An agentic task adds what it
+#: declares in ``Task.tools`` (see ``prepare.py``).
 #:
-#: Re-verified through 2026-07-04 against 2.1.201. The CLI auto-updates ~daily; the
-#: patch bumps 2.1.198→199→200→201 were each re-checked two independent ways, all clean —
-#: no built-in added or renamed: (1) a live ``system/init`` event enumerates only names
-#: already in ``KNOWN_BUILTIN_TOOLS``; (2) the upstream CHANGELOG is bugfix-only (its
-#: tool-name lines were an existing-tool ``SendMessage`` routing fix and an
-#: ``AskUserQuestion`` dialog-behavior change — neither a new tool). So the deny list
-#: still covers the full escape surface. When a patch bump trips this gate mid-run,
-#: repeat the two-source probe and bump — do NOT reach for ``--allow-unverified-tools``.
-CATALOG_VERIFIED_CLAUDE_VERSION = "2.1.201"
+#: This lists what a cell MAY use. The earlier version listed what it may NOT, which let in
+#: any tool a newer CLI added (``ListAgents`` and ``McpTaskCheck`` by v2.1.351) and so needed
+#: a pinned CLI version. The remaining risk is a renamed tool, which ``--tools`` drops
+#: without an error; :func:`_tool_mismatch` catches it from what the cell itself reports.
+DEFAULT_TOOLS: tuple[str, ...] = ("Skill",)
 
-#: Tools kept out of every cell's deny list — not the escape surface, but mechanisms
-#: the harness itself relies on. ``Skill`` is the treatment mechanism under test.
-#: ``StructuredOutput`` is how ``--json-schema`` is actually implemented (a synthetic
-#: tool call, confirmed live — see the catalog docstring above); denying it silently
-#: breaks every schema-based cell (T1). Neither can read/write/exec/network on its
-#: own, so excluding them doesn't reopen the escape surface the rest of the deny
-#: list closes.
-_ALWAYS_ALLOWED: frozenset[str] = frozenset({"Skill", "StructuredOutput"})
+#: How ``--json-schema`` works: the CLI adds this tool itself, whatever ``--tools`` says.
+_SCHEMA_TOOL = "StructuredOutput"
 
-#: Tools disallowed in every cell by default: the exec / filesystem-read / network /
-#: delegation escape surface — every known built-in tool except `_ALWAYS_ALLOWED`. A
-#: live probe (2026-07-02 extended pilot) showed headless cells CAN run Bash — a
-#: control-arm cell grepped beyond its worktree and located files containing its own
-#: gold (prior sessions' transcripts; the public repo is one `curl` away). The
-#: current task suite needs at most the Skill tool (t1 is JSON-only via
-#: StructuredOutput, t3's source is embedded in the prompt, t4's reference arrives
-#: via Skill), so cells run tool-minimal by default; an agentic task relaxes this
-#: per-task via ``Task.tools``/``Prepared.disallowed_tools`` (see ``prepare.py``).
-HERMETIC_DISALLOWED_TOOLS: tuple[str, ...] = tuple(
-    t for t in KNOWN_BUILTIN_TOOLS if t not in _ALWAYS_ALLOWED
-)
+#: Wall-clock cap for a cell whose task does not set its own ``timeout_s``.
+DEFAULT_TIMEOUT_S = 900.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,10 +154,10 @@ class Runner(Protocol):
 
     ``json_schema`` requests structured output (T1's batched verdict array);
     ``permission_mode`` overrides the runner default per call (agentic T2 needs a
-    non-interactive mode so the skill's file writes don't block); ``disallowed_tools``
-    overrides the runner's default deny-list per call (agentic T2 needs real tools —
-    see ``prepare.py``'s ``Prepared.disallowed_tools``). ``None`` for either means
-    "use the runner's own default", not "allow everything".
+    non-interactive mode so the skill's file writes don't block); ``tools`` replaces the
+    runner's default list of available tools (agentic T2 needs real ones — see
+    ``prepare.py``'s ``Prepared.tools``). ``None`` for either means "use the runner's own
+    default", not "allow everything". ``timeout_s`` is the task's own wall-clock cap.
     """
 
     def run(
@@ -231,7 +169,8 @@ class Runner(Protocol):
         cwd: Path,
         json_schema: dict[str, Any] | None = None,
         permission_mode: str | None = None,
-        disallowed_tools: tuple[str, ...] | None = None,
+        tools: tuple[str, ...] | None = None,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
     ) -> RunResult: ...
 
 
@@ -296,6 +235,45 @@ def parse_stream_json(text: str) -> tuple[dict[str, Any] | None, tuple[str, ...]
                         if isinstance(name, str):
                             tools_used.append(name)
     return payload, tuple(tools_used)
+
+
+def stream_available_tools(text: str) -> frozenset[str] | None:
+    """The tools a ``stream-json`` cell reported having, or ``None`` if it reported none.
+
+    Read from the ``type: "system", subtype: "init"`` event, which lists what is available
+    (:func:`parse_stream_json` collects what was *used*). An empty set is a real report:
+    the cell had no tools.
+    """
+    for line in text.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(event, dict) or event.get("subtype") != "init":
+            continue
+        tools = event.get("tools")
+        if event.get("type") == "system" and isinstance(tools, list):
+            return frozenset(str(tool) for tool in tools)
+    return None
+
+
+def _tool_mismatch(reported: frozenset[str] | None, expected: frozenset[str]) -> str | None:
+    """Why a cell's reported tools are not the ones asked for (``None`` when they are)."""
+    if reported is None:
+        return "tool check failed: the cell did not report its tools"
+    if reported == expected:
+        return None
+    return (
+        f"tool check failed: not asked for {sorted(reported - expected)}, "
+        f"missing {sorted(expected - reported)}"
+    )
+
+
+def _as_text(stream: str | bytes | None) -> str:
+    """A timed-out child's partial stream as text (``subprocess`` returns it as bytes)."""
+    if isinstance(stream, bytes):
+        return stream.decode("utf-8", errors="replace")
+    return stream or ""
 
 
 def classify_status(payload: dict[str, Any]) -> RunStatus:
@@ -389,20 +367,22 @@ class ClaudeCodeRunner:
     Args:
         transcript_dir: where full per-run JSON envelopes are written (the talk's
             "read your transcripts"). None disables sidecar dumps.
-        timeout_s: hard wall-clock cap per cell (→ status `timeout`).
+        timeout_s: wall-clock cap (→ status `timeout`) that overrides every task's own;
+            None lets each task's `timeout_s` apply.
         max_budget_usd: soft per-call runaway-loop stop passed to `--max-budget-usd`.
         permission_mode: `--permission-mode` for agentic tasks so tools don't block.
         capture_mechanism: use `--output-format stream-json --verbose` and populate
             `RunResult.tools_used` instead of the default single-shot `json` format.
-            A sweep-level choice (not per-call, unlike `disallowed_tools`): either the
-            whole sweep wants mechanism evidence or it doesn't.
+            A sweep-level choice (not per-call, unlike `tools`): either the whole sweep
+            wants mechanism evidence or it doesn't. It also lets the runner check that
+            each cell had exactly the tools asked for; the `json` format can't show that.
     """
 
     transcript_dir: Path | None = None
-    timeout_s: float = 900.0
+    timeout_s: float | None = None
     max_budget_usd: float | None = None
     permission_mode: str | None = None
-    disallowed_tools: tuple[str, ...] = HERMETIC_DISALLOWED_TOOLS
+    tools: tuple[str, ...] = DEFAULT_TOOLS
     capture_mechanism: bool = False
 
     def _argv(
@@ -413,7 +393,7 @@ class ClaudeCodeRunner:
         *,
         json_schema: dict[str, Any] | None = None,
         permission_mode: str | None = None,
-        disallowed_tools: tuple[str, ...] | None = None,
+        tools: tuple[str, ...] | None = None,
     ) -> list[str]:
         argv = [
             "claude",
@@ -426,8 +406,8 @@ class ClaudeCodeRunner:
             "--output-format",
             "stream-json" if self.capture_mechanism else "json",
             # Hermetic cells (2026-07-02 checkpoint review + extended-pilot probe): no
-            # user MCP servers, and the escape-surface tools are disallowed so a cell
-            # can only see its prompt, its cwd-loaded memory/skills, and the Skill tool.
+            # user MCP servers, and only the listed tools are available, so a cell can
+            # only see its prompt, its cwd-loaded memory/skills, and the Skill tool.
             # The A/B control arm must have no path to its gold — which is public in
             # this repo and present in prior sessions' transcripts on the host.
             # --no-session-persistence stops NEW gold-bearing session files accumulating
@@ -435,12 +415,11 @@ class ClaudeCodeRunner:
             # mechanism evidence comes from the runner's own transcript sidecars.
             "--strict-mcp-config",
             "--no-session-persistence",
+            "--tools",
+            ",".join(self.tools if tools is None else tools),  # "" is "none", not "all"
         ]
         if self.capture_mechanism:
             argv.append("--verbose")  # required for stream-json to emit tool_use blocks
-        tools = disallowed_tools if disallowed_tools is not None else self.disallowed_tools
-        if tools:
-            argv += ["--disallowedTools", *tools]
         if json_schema is not None:
             argv += ["--json-schema", json.dumps(json_schema)]
         if self.max_budget_usd is not None:
@@ -503,8 +482,10 @@ class ClaudeCodeRunner:
         cwd: Path,
         json_schema: dict[str, Any] | None = None,
         permission_mode: str | None = None,
-        disallowed_tools: tuple[str, ...] | None = None,
+        tools: tuple[str, ...] | None = None,
+        timeout_s: float = DEFAULT_TIMEOUT_S,
     ) -> RunResult:
+        cap_s = timeout_s if self.timeout_s is None else self.timeout_s
         run_id = uuid.uuid4().hex
         argv = self._argv(
             prompt,
@@ -512,7 +493,7 @@ class ClaudeCodeRunner:
             effort,
             json_schema=json_schema,
             permission_mode=permission_mode,
-            disallowed_tools=disallowed_tools,
+            tools=tools,
         )
         base_envelope: dict[str, Any] = {"argv": argv, "cwd": str(cwd)}
         start = time.monotonic()
@@ -521,9 +502,10 @@ class ClaudeCodeRunner:
                 argv,
                 cwd=cwd,
                 env=self._env(),
+                stdin=subprocess.DEVNULL,  # else `claude -p` waits 3 s for piped input
                 capture_output=True,
                 text=True,
-                timeout=self.timeout_s,
+                timeout=cap_s,
                 check=False,
             )
         except subprocess.TimeoutExpired as e:
@@ -533,15 +515,13 @@ class ClaudeCodeRunner:
                 {
                     **base_envelope,
                     "returncode": None,
-                    "stdout": e.stdout or "",
-                    "stderr": e.stderr or "",
+                    "stdout": _as_text(e.stdout),
+                    "stderr": _as_text(e.stderr),
                     "timeout": True,
                     "parsed_ok": False,
                 },
             )
-            return self._failure(
-                run_id, "timeout", f"timeout after {self.timeout_s}s", latency_s, tp
-            )
+            return self._failure(run_id, "timeout", f"timeout after {cap_s}s", latency_s, tp)
         except (FileNotFoundError, NotADirectoryError, OSError) as e:
             # Missing `claude`, bad cwd, argv too large, etc. — never crash the sweep.
             latency_s = time.monotonic() - start
@@ -568,7 +548,7 @@ class ClaudeCodeRunner:
         if payload is None:
             status: RunStatus = "infra_error" if proc.returncode != 0 else "parse_fail"
             return self._failure(run_id, status, (proc.stdout or proc.stderr)[:2000], latency_s, tp)
-        return result_from_payload(
+        result = result_from_payload(
             payload,
             run_id=run_id,
             latency_s=latency_s,
@@ -576,3 +556,14 @@ class ClaudeCodeRunner:
             returncode=proc.returncode,
             tools_used=tools_used,
         )
+        if self.capture_mechanism and result.status == "ok":
+            expected = frozenset(self.tools if tools is None else tools)
+            if json_schema is not None:
+                expected |= {_SCHEMA_TOOL}
+            problem = _tool_mismatch(stream_available_tools(proc.stdout), expected)
+            if problem is not None:  # fail closed, keeping the cost and the transcript
+                return replace(result, status="infra_error", output=problem)
+            extra = sorted(set(tools_used or ()) - expected)
+            if extra:  # a skill's subagent can bring tools of its own
+                logger.warning("cell %s used tools that were not asked for: %s", run_id, extra)
+        return result

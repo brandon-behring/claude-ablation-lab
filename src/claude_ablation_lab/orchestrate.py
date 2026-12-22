@@ -174,7 +174,8 @@ def run_with_backoff(
             cwd=cwd,
             json_schema=prepared.json_schema,
             permission_mode=prepared.permission_mode,
-            disallowed_tools=prepared.disallowed_tools,
+            tools=prepared.tools,
+            timeout_s=prepared.timeout_s,
         )
         if run_result.status != "rate_limited":
             return run_result
@@ -299,7 +300,7 @@ def _usage_token(usage: dict[str, object] | None, key: str) -> int | None:
     crashed on (round-3 adversarial review).
     """
     value = (usage or {}).get(key)
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
+    if isinstance(value, bool) or not isinstance(value, int | float):
         return None
     if isinstance(value, float) and (not math.isfinite(value) or value != int(value)):
         return None
@@ -450,6 +451,25 @@ def _regrade_row(
 # --------------------------------------------------------------------------- #
 # The sweep
 # --------------------------------------------------------------------------- #
+def _warn_on_other_cli_versions(rows: Sequence[LedgerRow], current: str | None, path: Path) -> None:
+    """Say so when a ledger already holds runs of another Claude Code version.
+
+    A release can point an alias such as ``opus`` at another model. Rows are keyed by the
+    alias, so the runs of both models would be read as one configuration.
+    """
+    ok_versions = {r.claude_version or "unknown" for r in rows if r.run_status == "ok"}
+    others = sorted(ok_versions - {current or "unknown"})
+    if others:
+        logger.warning(
+            "ledger %s holds runs of Claude Code %s; this is %s. An alias such as 'opus' may mean "
+            "another model now, and the ledger would count both as one configuration. Start a new "
+            "ledger, or name the models by their full IDs.",
+            path,
+            ", ".join(others),
+            current or "unknown",
+        )
+
+
 def run_sweep(
     tasks: Sequence[Task],
     grid: Grid,
@@ -499,6 +519,7 @@ def run_sweep(
     provenance = gather_provenance(harness_repo=harness_repo)
 
     rows = load_rows(ledger_path)
+    _warn_on_other_cli_versions(rows, provenance.claude_version, ledger_path)
     ok_ledger = ok_row_by_ledger_key(rows)
     ok_rows = ok_row_by_run_key(rows)
 

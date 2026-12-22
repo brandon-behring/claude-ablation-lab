@@ -46,28 +46,34 @@ def test_effort_ok_unlisted_capable_model_allows_all() -> None:
 
 @pytest.mark.unit
 def test_model_effort_inert_matrix() -> None:
-    # Haiku 4.5 has no effort parameter (CV2); the other families do; unknown → capable.
-    assert model_effort_inert("haiku")
+    # Haiku 4.5 has no effort parameter (CV2). Haiku 5.5, which the bare alias now means, has
+    # all five levels, so the rule names the version and never the family.
     assert model_effort_inert("claude-haiku-4-5")
-    assert not model_effort_inert("sonnet")
-    assert not model_effort_inert("opus")
-    assert not model_effort_inert("claude-fable-5")
-    assert not model_effort_inert("some-future-model")  # unknown → assumed effort-capable
+    assert model_effort_inert("claude-haiku-4-5-20251001")
+    for capable in ("haiku", "claude-haiku-5-5", "sonnet", "opus", "fable", "some-future-model"):
+        assert not model_effort_inert(capable)
+
+
+@pytest.mark.unit
+def test_bare_haiku_keeps_every_effort_level() -> None:
+    grid = Grid(("haiku",), ("low", "medium", "max"), ("none",), 1)
+    cells = expand_grid(grid, [_task("t", infra_repo=None)])
+    assert [c.effort for c in cells] == ["low", "medium", "max"]
 
 
 @pytest.mark.unit
 def test_effort_inert_model_collapses_to_one_canonical_cell() -> None:
     # An effort-inert model (Haiku) is valid only for the single canonical effort — its
     # other efforts are provider-identical duplicates, dropped at expansion (CV2).
-    grid = Grid(("haiku", "opus"), ("low", "high", "max"), ("none",), 2)
-    assert grid.canonical_effort("haiku") == "low"  # first listed
-    assert grid.effort_ok("haiku", "low")  # canonical — kept
-    assert not grid.effort_ok("haiku", "high")  # inert duplicate — dropped
-    assert not grid.effort_ok("haiku", "max")  # inert duplicate — dropped
+    grid = Grid(("claude-haiku-4-5", "opus"), ("low", "high", "max"), ("none",), 2)
+    assert grid.canonical_effort("claude-haiku-4-5") == "low"  # first listed
+    assert grid.effort_ok("claude-haiku-4-5", "low")  # canonical — kept
+    assert not grid.effort_ok("claude-haiku-4-5", "high")  # inert duplicate — dropped
+    assert not grid.effort_ok("claude-haiku-4-5", "max")  # inert duplicate — dropped
     cells = expand_grid(grid, [_task("t", infra_repo=None)])
-    haiku = {(c.model, c.effort) for c in cells if c.model == "haiku"}
-    assert haiku == {("haiku", "low")}  # one config, not three
-    assert sum(c.model == "haiku" for c in cells) == 2  # 1 config × 2 epochs
+    haiku = {(c.model, c.effort) for c in cells if c.model == "claude-haiku-4-5"}
+    assert haiku == {("claude-haiku-4-5", "low")}  # one config, not three
+    assert sum(c.model == "claude-haiku-4-5" for c in cells) == 2  # 1 config × 2 epochs
     assert sum(c.model == "opus" for c in cells) == 6  # 3 efforts × 2 epochs (capable)
 
 
@@ -75,10 +81,12 @@ def test_effort_inert_model_collapses_to_one_canonical_cell() -> None:
 def test_canonical_effort_honours_effort_support_narrowing() -> None:
     # If a grid narrows the inert model via effort_support, the canonical cell is the
     # first listed effort that support permits (author intent respected).
-    grid = Grid(("haiku",), ("low", "high"), ("none",), 1, {"haiku": ("high",)})
-    assert grid.canonical_effort("haiku") == "high"
-    assert grid.effort_ok("haiku", "high")
-    assert not grid.effort_ok("haiku", "low")
+    grid = Grid(
+        ("claude-haiku-4-5",), ("low", "high"), ("none",), 1, {"claude-haiku-4-5": ("high",)}
+    )
+    assert grid.canonical_effort("claude-haiku-4-5") == "high"
+    assert grid.effort_ok("claude-haiku-4-5", "high")
+    assert not grid.effort_ok("claude-haiku-4-5", "low")
 
 
 @pytest.mark.unit
@@ -86,12 +94,14 @@ def test_effort_inert_model_with_no_permitted_effort_is_dropped() -> None:
     # If a grid's effort_support permits NONE of the listed efforts for an inert model, it
     # is dropped ENTIRELY (never silently run at an effort the author excluded) — matching
     # how a capable model with no permitted effort is dropped.
-    grid = Grid(("haiku", "opus"), ("low", "high"), ("none",), 1, {"haiku": ("max",)})
-    assert grid.canonical_effort("haiku") is None
-    assert not grid.effort_ok("haiku", "low")
-    assert not grid.effort_ok("haiku", "high")
+    grid = Grid(
+        ("claude-haiku-4-5", "opus"), ("low", "high"), ("none",), 1, {"claude-haiku-4-5": ("max",)}
+    )
+    assert grid.canonical_effort("claude-haiku-4-5") is None
+    assert not grid.effort_ok("claude-haiku-4-5", "low")
+    assert not grid.effort_ok("claude-haiku-4-5", "high")
     cells = expand_grid(grid, [_task("t", infra_repo=None)])
-    assert not any(c.model == "haiku" for c in cells)  # dropped, not silently run at low
+    assert not any(c.model == "claude-haiku-4-5" for c in cells)  # dropped, not silently run at low
     assert any(c.model == "opus" for c in cells)  # capable model unaffected
 
 

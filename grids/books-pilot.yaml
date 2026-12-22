@@ -4,10 +4,10 @@
 #                              first, from the REPO ROOT — the `.books-validate` string resolves
 #                              against the directory you invoke `ablation` from)
 #
-# The literal reflex under test is opus/max, so `max` effort IS in the grid this time. Haiku 4.5
-# has NO effort parameter (CV2), so its efforts are inert — the capability matrix collapses haiku to
-# one canonical cell. sonnet/opus × {low,high,max} + haiku × {low} = 7 configs × 3 epochs = 21 cells
-# per task. (The committed pilot ledger predates the matrix; its 27-cell run stays valid as history.)
+# The literal reflex under test is opus/max, so `max` effort IS in the grid this time. `haiku` stays
+# at `low`, as when it meant Haiku 4.5, which has no effort parameter (CV2): sonnet/opus ×
+# {low,high,max} + haiku × {low} = 7 configs × 3 epochs = 21 cells per task. (The committed pilot
+# ledger is older than that limit; its 27-cell run stays valid as history.)
 # Feed the resulting ledger to `ablation advise --reflex opus/max`.
 #
 # BUILD + DRY-RUN ONLY here; the model×effort run is a separate, explicit quota go.
@@ -24,7 +24,6 @@ variants:
   - .books-validate@v1
 epochs: 3
 
-# Haiku 4.5 has NO effort parameter (CV2) — the capability matrix collapses it to one
-# canonical cell; pinned here for clarity. sonnet/opus keep {low, high, max}.
+# See above for `haiku`. sonnet/opus keep {low, high, max}.
 effort_support:
   haiku: [low]

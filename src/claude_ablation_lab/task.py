@@ -21,7 +21,7 @@ from typing import Any, Literal
 
 import yaml
 
-from claude_ablation_lab.runner import KNOWN_BUILTIN_TOOLS
+from claude_ablation_lab.runner import DEFAULT_TIMEOUT_S, KNOWN_BUILTIN_TOOLS
 
 __all__ = ["Task", "TaskMode", "REQUIRED_KEYS", "load_task", "load_all"]
 
@@ -41,15 +41,13 @@ class Task:
     infra_repo: str | None = None
     gold: Mapping[str, Any] = field(default_factory=dict)
     params: Mapping[str, Any] = field(default_factory=dict)
-    timeout_s: float = 900.0
+    timeout_s: float = DEFAULT_TIMEOUT_S
     tags: tuple[str, ...] = ()
     #: Tools this task needs beyond the always-allowed ``Skill``/``StructuredOutput``
     #: (e.g. an agentic task's ``[Bash, Read, Write]``). Empty for every non-agentic
     #: task today — the hermetic default already covers them. Validated at load time
-    #: against ``KNOWN_BUILTIN_TOOLS``: an unrecognized name here would silently
-    #: relax nothing (`prepare.py`'s subtraction just never matches it) while the CLI
-    #: reports the tools as relaxed — a fail-open the loader closes instead. See
-    #: :mod:`prepare`.
+    #: against ``KNOWN_BUILTIN_TOOLS``, because ``claude --tools`` ignores a name it does
+    #: not know without an error. See :mod:`prepare`.
     tools: tuple[str, ...] = ()
 
 
@@ -76,7 +74,7 @@ def load_task(path: Path | str) -> Task:
         infra_repo=str(raw["infra_repo"]) if raw.get("infra_repo") else None,
         gold=dict(raw.get("gold") or {}),
         params=params,
-        timeout_s=float(raw.get("timeout_s", 900.0)),
+        timeout_s=float(raw.get("timeout_s", DEFAULT_TIMEOUT_S)),
         tags=tuple(str(tag) for tag in (raw.get("tags") or ())),
         tools=_load_tools(path, raw.get("tools")),
     )
@@ -88,8 +86,7 @@ def _load_tools(path: Path, raw_tools: object) -> tuple[str, ...]:
     Two footguns this closes: a bare YAML scalar (``tools: Bash`` parses as the
     string ``"Bash"``, and iterating a string yields its *characters* — a real,
     reproduced failure mode) must be a list; and an unrecognized tool name would
-    otherwise silently relax nothing (``prepare.py``'s subtraction never matches
-    it) while the CLI still reports the tools as relaxed.
+    otherwise add nothing, while our CLI still reports the tools as relaxed.
     """
     if raw_tools is None:
         return ()

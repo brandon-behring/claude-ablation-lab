@@ -11,7 +11,7 @@ domain: mdx_repair
 grader: books_validate
 mode: single
 infra_repo: null
-timeout_s: 300
+timeout_s: 900  # the cap of the recorded pilot; `max` effort is the slowest
 tags: [constrained-repair, single-turn, discriminating, mdx]
 prompt: ""
 # params.fixture_root defaults to the packaged examples/books-validate; override to point at a copy.

@@ -1,0 +1,6 @@
+# The model and effort the owner's own sessions run at, by full id: results are keyed by the
+# name given here, and an alias changes meaning when a new model ships.
+models: [claude-fable-5-2]
+efforts: [xhigh]
+variants: [none]
+epochs: 2

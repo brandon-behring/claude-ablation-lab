@@ -293,6 +293,28 @@ def test_run_sweep_records_ok_row_even_if_output_sidecar_write_fails(
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize(("version", "warns"), [("2.1.193", False), ("2.1.354", True)])
+def test_run_sweep_warns_when_the_ledger_holds_another_cli_version(
+    version: str,
+    warns: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    # After a release `opus` can mean another model, and rows are keyed by the alias.
+    grid = Grid(("opus",), ("low",), ("none",), 1)
+    first = FakeRunner(lambda n, **kw: _ok(run_id=f"r{n}"))
+    run_sweep([_anchor_task()], grid, runner=first, **_sweep_kwargs(tmp_path))
+    assert "holds runs of Claude Code" not in caplog.text  # a new ledger says nothing
+
+    later = Provenance(version, "deadbeef", "globl", ("mcp1",))
+    monkeypatch.setattr(orchestrate, "gather_provenance", lambda **_k: later)
+    again = run_sweep([_anchor_task()], grid, runner=first, **_sweep_kwargs(tmp_path))
+    assert again.skipped == 1  # it warns and goes on
+    assert ("holds runs of Claude Code 2.1.193; this is 2.1.354" in caplog.text) is warns
+
+
+@pytest.mark.unit
 def test_run_sweep_is_resumable(tmp_path) -> None:
     grid = Grid(("haiku",), ("low",), ("none",), 1)
     first = FakeRunner(lambda n, **kw: _ok(run_id=f"r{n}"))
@@ -792,3 +814,22 @@ def test_run_sweep_no_drift_warning_for_normal_or_empty_usage(tmp_path, caplog) 
         **_sweep_kwargs(tmp_path / "second"),
     )
     assert not any("no recognized token keys" in r.message for r in caplog.records)
+
+
+@pytest.mark.unit
+def test_sweep_hands_each_task_its_own_timeout_and_tools(tmp_path: Path) -> None:
+    # Issue #29: every task's timeout_s was parsed, then dropped before the runner.
+    seen: list[dict[str, Any]] = []
+
+    class RecordingRunner(FakeRunner):
+        def run(self, prompt: str, **kw: Any) -> RunResult:
+            seen.append(kw)
+            return super().run(prompt, **kw)
+
+    run_sweep(
+        [replace(_anchor_task(), timeout_s=300.0)],
+        Grid(("haiku",), ("low",), ("none",), 1),
+        runner=RecordingRunner(lambda **kw: _ok(run_id="r")),
+        **_sweep_kwargs(tmp_path),
+    )
+    assert [(kw["timeout_s"], kw["tools"]) for kw in seen] == [(300.0, None)]
