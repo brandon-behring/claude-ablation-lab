@@ -128,6 +128,16 @@ def test_prepare_anchor_and_classification_leave_tools_unset() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("mode", ["single", "agent"])
+def test_prepare_rejects_tools_that_the_grader_would_drop(mode: str) -> None:
+    # The grader decides whether `tools:` reaches the cell. A dropped list would run
+    # the cell without the tools that the command line has just announced.
+    task = Task(id="t", domain="e", grader="exact_match", mode=mode, tools=("Read",))  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="no effect with grader 'exact_match'"):
+        prepare_task(task)
+
+
+@pytest.mark.unit
 def test_prepare_carries_the_tasks_timeout_without_changing_its_identity() -> None:
     # The cap is execution friction, like permission_mode: raising it must not orphan rows.
     def prep(timeout_s: float) -> Prepared:

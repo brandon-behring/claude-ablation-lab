@@ -63,10 +63,6 @@ def load_task(path: Path | str) -> Task:
     mode = raw["mode"]
     if mode not in ("single", "agent"):
         raise ValueError(f"task spec {path}: mode must be 'single' or 'agent', got {mode!r}")
-    if mode == "single" and raw.get("tools"):
-        raise ValueError(
-            f"task spec {path}: 'tools' has no effect in a single-turn task; remove it"
-        )
 
     params = dict(raw.get("params") or {})
     return Task(

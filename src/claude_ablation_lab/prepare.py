@@ -238,6 +238,10 @@ def prepare_task(task: Task) -> Prepared:
             f"no preparer for grader {task.grader!r} (known: {', '.join(_PREPARERS)})"
         ) from None
     prep = preparer(task)
+    if task.tools and prep.tools is None:
+        raise ValueError(
+            f"task {task.id!r}: 'tools' has no effect with grader {task.grader!r}; remove it"
+        )
     return replace(
         prep,
         spec_sha=spec_sha(prep.prompt, prep.json_schema, prep.gold, task.tools),
